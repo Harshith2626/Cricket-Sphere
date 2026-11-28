@@ -1,4 +1,4 @@
-/* Cricket Academy frontend — Modern Sports Dark restyle. Plain JS, no framework,
+/* Cricket Academy frontend — Sunset Energy restyle. Plain JS, no framework,
    NO Chart.js / no CDN at all: graphs are drawn with local canvas code.
    Bug fixes in this rebuild:
    (a) Scorecard button only for completed matches with stats, else
@@ -173,7 +173,7 @@ function drawBarChart(canvasId, labels, data, color) {
   const ctx = cv.getContext("2d");
   const W = cv.width, H = cv.height, padL = 34, padB = 22, padT = 18;
   const max = Math.max(...data, 1);
-  ctx.strokeStyle = "#3a3a3a"; ctx.beginPath();
+  ctx.strokeStyle = "#4d3016"; ctx.beginPath();
   ctx.moveTo(padL, padT - 6); ctx.lineTo(padL, H - padB); ctx.lineTo(W - 8, H - padB); ctx.stroke();
   const n = data.length, slot = (W - padL - 12) / Math.max(n, 1), bw = Math.min(26, slot * 0.6);
   ctx.font = "11px system-ui"; ctx.textAlign = "center";
@@ -182,8 +182,8 @@ function drawBarChart(canvasId, labels, data, color) {
     const x = padL + 6 + i * slot + (slot - bw) / 2;
     ctx.fillStyle = color;
     ctx.fillRect(x, H - padB - h, bw, h);
-    ctx.fillStyle = "#00e676"; ctx.fillText(String(v), x + bw / 2, H - padB - h - 4);
-    ctx.fillStyle = "#a8a8a8"; ctx.fillText(String(labels[i] || "").slice(5), x + bw / 2, H - 8);
+    ctx.fillStyle = "#ffa62b"; ctx.fillText(String(v), x + bw / 2, H - padB - h - 4);
+    ctx.fillStyle = "#e8c9a0"; ctx.fillText(String(labels[i] || "").slice(5), x + bw / 2, H - 8);
   });
 }
 async function showPlayer(id, targetId) {
@@ -229,8 +229,8 @@ async function showPlayer(id, targetId) {
     </div>`;
   if (h.length) {
     const last10 = h.slice(-10);
-    drawBarChart("batChart-" + id, last10.map(x => x.date), last10.map(x => x.runs), "#00e676");
-    drawBarChart("bowlChart-" + id, last10.map(x => x.date), last10.map(x => x.wickets), "#4ade80");
+    drawBarChart("batChart-" + id, last10.map(x => x.date), last10.map(x => x.runs), "#ff6b1a");
+    drawBarChart("bowlChart-" + id, last10.map(x => x.date), last10.map(x => x.wickets), "#ffb703");
   }
   out.scrollIntoView();
 }
