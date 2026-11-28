@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+.venv/
+venv/
+.env
+academy.db
+academy.db-journal
+uploads/*
+!uploads/.gitkeep
+.pytest_cache/

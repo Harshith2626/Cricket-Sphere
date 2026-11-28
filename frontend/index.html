@@ -1,0 +1,328 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cricket Academy</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header>
+  <div class="brand">🏏 Cricket Academy</div>
+  <div id="userBox" class="hidden"><span id="userName"></span>
+    <button class="ghost" onclick="logout()">Logout</button></div>
+</header>
+
+<!-- ============ LANDING PAGE (first screen) ============ -->
+<div id="landingView">
+  <div class="hero">
+    <h1>Cricket Academy</h1>
+    <p>Players, performances, fitness and inter-academy matches — one home for your academy. Stats are calculated from match entries only, so the numbers are always honest.</p>
+    <div class="rolegrid">
+      <div class="rolecard"><b>👑 Academy Head</b><span>Creates the academy, manages coaches &amp; managers, full access.</span></div>
+      <div class="rolecard"><b>🏏 Head Coach</b><span>Adds players, enters matches, picks Best 11, sends match requests.</span></div>
+      <div class="rolecard"><b>📋 Manager</b><span>Enters match data, marks attendance, updates fitness. No deleting players.</span></div>
+      <div class="rolecard"><b>👤 Player / Parent</b><span>View-only — your own profile, stats and graphs. Invite code only.</span></div>
+      <div class="rolecard"><b>🔍 Other Academy</b><span>Search academies &amp; players, view public performance only.</span></div>
+    </div>
+  </div>
+  <div class="landing">
+    <section class="card accent">
+      <h2>Login</h2>
+      <p class="muted">Log in with your academy account.</p>
+      <input id="email" type="email" placeholder="Email">
+      <input id="password" type="password" placeholder="Password">
+      <button onclick="login()">Login</button>
+      <p id="loginErr" class="err"></p>
+    </section>
+    <section class="card">
+      <h2>Create Academy</h2>
+      <p class="muted">Run an academy? Create its account here — you become its Academy Head. No coach account can be created without this.</p>
+      <input id="ca-name" placeholder="Academy name * e.g. Rising Stars">
+      <input id="ca-city" placeholder="City" value="Bengaluru">
+      <input id="ca-location" placeholder="Location / area e.g. Yelahanka New Town">
+      <input id="ca-head" placeholder="Your full name (Academy Head) *">
+      <input id="ca-email" type="email" placeholder="Your email *">
+      <input id="ca-pass" type="password" placeholder="Password (min 6 characters) *">
+      <button onclick="createAcademy()">Create Academy Account</button>
+      <p id="caMsg"></p>
+    </section>
+    <section class="card">
+      <h2>Player / Parent Signup</h2>
+      <p class="muted">Players and parents can only join with an invite code from their coach — there is no open signup. Ask your coach for a code.</p>
+      <input id="inv-code" placeholder="Invite code e.g. A1B2C3D4">
+      <input id="inv-name" placeholder="Your full name *">
+      <input id="inv-email" type="email" placeholder="Your email *">
+      <input id="inv-pass" type="password" placeholder="Password (min 6 characters) *">
+      <button onclick="signupInvite()">Sign Up With Invite Code</button>
+      <p id="invMsg"></p>
+    </section>
+  </div>
+</div>
+
+<!-- ============ APP ============ -->
+<main id="appView" class="hidden">
+  <div class="agebar card" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
+    <span id="academyName" class="serif" style="font-size:18px;color:var(--green)"></span>
+    <label>Age group:
+      <select id="ageFilter" onchange="loadAll()" style="width:auto;display:inline-block">
+        <option>U16</option><option>U14</option><option>U19</option><option>All</option>
+      </select></label>
+    <span id="pendingBadge" class="badge"></span>
+  </div>
+  <nav class="tabs" id="tabsNav">
+    <button data-tab="home" data-roles="all" onclick="showTab('home')">Home</button>
+    <button data-tab="myprofile" data-roles="player,parent" onclick="showTab('myprofile')">My Profile</button>
+    <button data-tab="players" data-roles="academy_head,head_coach,assistant_coach,manager" onclick="showTab('players')">Players</button>
+    <button data-tab="matches" data-roles="academy_head,head_coach,assistant_coach,manager" onclick="showTab('matches')">Matches</button>
+    <button data-tab="best11" data-roles="academy_head,head_coach,assistant_coach,manager" onclick="showTab('best11')">Best 11</button>
+    <button data-tab="search" data-roles="academy_head,head_coach,assistant_coach,manager" onclick="showTab('search')">Search Academies</button>
+    <button data-tab="requests" data-roles="academy_head,head_coach,assistant_coach,manager" onclick="showTab('requests')">Match Requests</button>
+    <button data-tab="fitness" data-roles="academy_head,head_coach,assistant_coach,manager" onclick="showTab('fitness')">Fitness</button>
+    <button data-tab="compare" data-roles="academy_head,head_coach,assistant_coach,manager" onclick="showTab('compare')">Compare</button>
+    <button data-tab="watchlist" data-roles="academy_head,head_coach,assistant_coach,manager" onclick="showTab('watchlist')">Watchlist</button>
+    <button data-tab="calendar" data-roles="all" onclick="showTab('calendar')">Calendar</button>
+    <button data-tab="attendance" data-roles="academy_head,head_coach,assistant_coach,manager" onclick="showTab('attendance')">Attendance</button>
+    <button data-tab="trials" data-roles="academy_head,head_coach,assistant_coach,manager" onclick="showTab('trials')">Trials</button>
+    <button data-tab="announce" data-roles="all" onclick="showTab('announce')">Announcements</button>
+    <button data-tab="leaders" data-roles="academy_head,head_coach,assistant_coach,manager" onclick="showTab('leaders')">Leaderboards</button>
+    <button data-tab="notifs" data-roles="all" onclick="showTab('notifs')">Notifications</button>
+    <button data-tab="audit" data-roles="academy_head,head_coach" onclick="showTab('audit')">Audit Log</button>
+    <button data-tab="staff" data-roles="academy_head" onclick="showTab('staff')">Staff &amp; Academy</button>
+  </nav>
+
+  <section id="tab-home" class="tab">
+    <h2>Home Dashboard</h2>
+    <div id="alerts"></div>
+    <div class="grid" id="squadCards"></div>
+    <div class="grid3">
+      <div class="card"><h3>Top Batters</h3><ol id="topBatters"></ol></div>
+      <div class="card"><h3>Top Bowlers</h3><ol id="topBowlers"></ol></div>
+      <div class="card"><h3>Top Fielders</h3><ol id="topFielders"></ol></div>
+    </div>
+    <div class="grid2">
+      <div class="card"><h3>Recent Matches</h3><div id="recentMatches"></div></div>
+      <div class="card"><h3>Next Match</h3><div id="nextMatch"></div>
+        <h3>Best 11 (preview)</h3><ol id="best11Preview"></ol></div>
+    </div>
+  </section>
+
+  <section id="tab-myprofile" class="tab hidden">
+    <h2>My Profile</h2>
+    <p class="muted">View-only — your own profile, stats and graphs.</p>
+    <div id="myProfileOut"></div>
+  </section>
+
+  <section id="tab-players" class="tab hidden">
+    <h2>Players</h2>
+    <div class="filters">
+      <input id="pq" placeholder="Search name…" oninput="loadPlayers()" style="width:220px">
+      <select id="prole" onchange="loadPlayers()" style="width:180px"><option value="">All roles</option>
+        <option>Batter</option><option>Bowler</option><option>All-rounder</option>
+        <option>Wicket-keeper</option><option>Wicket-keeper Batter</option></select>
+      <select id="pstatus" onchange="loadPlayers()" style="width:160px"><option value="">All statuses</option>
+        <option>Available</option><option>Injured</option><option>Recovering</option><option>On Leave</option></select>
+    </div>
+    <div id="playerList"></div>
+    <div class="card" id="addPlayerCard"><h3>Add Player</h3>
+      <div class="formgrid">
+        <input id="np-name" placeholder="Full name *">
+        <input id="np-dob" type="date" title="Date of birth">
+        <select id="np-age"><option>U14</option><option selected>U16</option><option>U19</option><option>Seniors</option></select>
+        <select id="np-role"><option>Batter</option><option>Bowler</option><option>All-rounder</option><option>Wicket-keeper</option><option>Wicket-keeper Batter</option></select>
+        <select id="np-bat"><option>Right-hand</option><option>Left-hand</option></select>
+        <select id="np-bowl"><option>No bowling</option><option>Right-arm Fast</option><option>Left-arm Fast</option><option>Right-arm Medium</option><option>Left-arm Medium</option><option>Off-spin</option><option>Leg-spin</option><option>Left-arm Orthodox</option></select>
+        <select id="np-pos"><option>Opener</option><option>Top order</option><option selected>Middle order</option><option>Lower order</option></select>
+        <input id="np-phone" placeholder="Phone (private)">
+        <input id="np-parent" placeholder="Parent phone (private)">
+      </div>
+      <button onclick="addPlayer()">Add Player</button> <span id="addPlayerMsg"></span>
+    </div>
+    <div id="playerProfile"></div>
+  </section>
+
+  <section id="tab-matches" class="tab hidden">
+    <h2>Matches</h2>
+    <div id="matchList"></div>
+    <div class="card"><h3>Add Match — Playing 11 + per-player stats</h3>
+      <p class="muted">Step 1: match details. Step 2: tick the Playing 11 (injured players are blocked). Step 3: enter stats per player and save. Totals are calculated by the server — you never type career totals.</p>
+      <div class="formgrid">
+        <input id="m-opp" placeholder="Opponent name *">
+        <select id="m-type"><option>Practice</option><option selected>Inter-Academy</option><option>Tournament</option></select>
+        <select id="m-format"><option selected>T20</option><option>30 overs</option><option>40 overs</option><option>50 overs</option></select>
+        <input id="m-date" type="date" value="2026-11-28">
+        <input id="m-venue" placeholder="Venue">
+        <input id="m-own" placeholder="Own score e.g. 165/5">
+        <input id="m-oppscore" placeholder="Opponent score e.g. 150/8">
+        <select id="m-result"><option>Won</option><option>Lost</option><option>Draw</option><option>Tie</option><option>No result</option></select>
+      </div>
+      <button onclick="loadXI()">Load Available Playing 11</button>
+      <div id="xiList"></div>
+      <div id="statsForm"></div>
+      <button id="saveMatchBtn" class="hidden" onclick="saveMatch()">Save Match + Stats</button>
+      <span id="matchMsg"></span>
+    </div>
+    <div id="matchDetail"></div>
+  </section>
+
+  <section id="tab-best11" class="tab hidden">
+    <h2>Best 11 — <span id="b11Age"></span></h2>
+    <p class="muted">Available players only. Form (last 5) weighted highest, then career average / economy. Coach can override — this is a suggestion.</p>
+    <div id="best11Warnings"></div>
+    <ol id="best11List"></ol>
+  </section>
+
+  <section id="tab-search" class="tab hidden">
+    <h2>Search Other Academies &amp; Players</h2>
+    <p class="muted">View-only. Phone, address and medical details are never shown here.</p>
+    <input id="sq" placeholder="Search academy / player name…" oninput="searchAll()" style="width:300px">
+    <div id="academyResults"></div>
+    <div id="publicPlayers"></div>
+  </section>
+
+  <section id="tab-requests" class="tab hidden">
+    <h2>Match Requests</h2>
+    <div class="grid2">
+      <div class="card"><h3>Received</h3><div id="reqReceived"></div></div>
+      <div class="card"><h3>Sent</h3><div id="reqSent"></div></div>
+    </div>
+    <div class="card" id="sendReqCard"><h3>Send a Match Request</h3>
+      <div class="formgrid">
+        <input id="r-to" type="number" placeholder="To academy id (e.g. 2 = City Strikers)">
+        <input id="r-date" type="date" value="2026-12-12">
+        <select id="r-format"><option>T20</option><option>30 overs</option><option>40 overs</option></select>
+        <input id="r-venue" placeholder="Venue">
+        <input id="r-msg" placeholder="Message (optional)">
+      </div>
+      <button onclick="sendRequest()">Send Request</button> <span id="reqMsg"></span>
+    </div>
+  </section>
+
+  <section id="tab-compare" class="tab hidden">
+    <h2>Player Comparison</h2>
+    <p class="muted">Pick 2 players from the same age group and role.</p>
+    <div class="formgrid">
+      <select id="cmp-a"></select><select id="cmp-b"></select>
+      <button onclick="loadCompare()">Compare</button>
+    </div>
+    <div id="compareOut"></div>
+  </section>
+
+  <section id="tab-watchlist" class="tab hidden">
+    <h2>Watchlist — players from other academies</h2>
+    <p class="muted">Star a player in Search to save them here. No contact or messaging.</p>
+    <div id="watchlistOut"></div>
+  </section>
+
+  <section id="tab-calendar" class="tab hidden">
+    <h2>Calendar — upcoming matches, practices &amp; trials</h2>
+    <div id="calendarOut"></div>
+    <div class="card" id="addEventCard"><h3>Add Event</h3>
+      <div class="formgrid">
+        <input id="cal-title" placeholder="Title *">
+        <select id="cal-type"><option>Practice</option><option>Match</option><option>Trial</option><option>Other</option></select>
+        <input id="cal-date" type="date" value="2026-12-03">
+        <input id="cal-venue" placeholder="Venue">
+      </div>
+      <button onclick="addEvent()">Add Event</button> <span id="calMsg"></span>
+    </div>
+  </section>
+
+  <section id="tab-attendance" class="tab hidden">
+    <h2>Attendance</h2>
+    <p class="muted">Mark present/absent for a practice or match. Players who missed 3+ practices are flagged in Best 11.</p>
+    <div class="formgrid">
+      <input id="att-date" type="date" value="2026-11-28">
+      <select id="att-type"><option>Practice</option><option>Match</option></select>
+      <input id="att-name" placeholder="Session name e.g. Friday nets">
+    </div>
+    <button onclick="loadAttendanceForm()">Load Players</button>
+    <div id="attForm"></div>
+    <button id="attSaveBtn" class="hidden" onclick="saveAttendance()">Save Attendance</button>
+    <h3>Missed 3+ practices</h3><div id="missedOut"></div>
+  </section>
+
+  <section id="tab-trials" class="tab hidden">
+    <h2>Trials &amp; New Admissions</h2>
+    <div id="trialList"></div>
+    <div class="card"><h3>Add Trial Player</h3>
+      <div class="formgrid">
+        <input id="tr-name" placeholder="Full name *">
+        <input id="tr-date" type="date" value="2026-12-06">
+        <select id="tr-age"><option>U14</option><option selected>U16</option><option>U19</option></select>
+        <select id="tr-role"><option>Batter</option><option>Bowler</option><option>All-rounder</option><option>Wicket-keeper</option></select>
+        <input id="tr-note" placeholder="Note">
+      </div>
+      <button onclick="addTrial()">Add Trial</button> <span id="trMsg"></span>
+    </div>
+  </section>
+
+  <section id="tab-announce" class="tab hidden">
+    <h2>Announcements</h2>
+    <div id="announceOut"></div>
+    <div class="card" id="addAnnounceCard"><h3>Post Announcement</h3>
+      <input id="an-title" placeholder="Title *" style="width:100%">
+      <input id="an-body" placeholder="Message" style="width:100%">
+      <button onclick="addAnnouncement()">Post</button> <span id="anMsg"></span>
+    </div>
+  </section>
+
+  <section id="tab-leaders" class="tab hidden">
+    <h2>Leaderboards — Player of the Month</h2>
+    <label>Month: <input id="lb-month" type="month" value="2026-11" onchange="loadLeaders()" style="width:180px"></label>
+    <div id="leadersOut"></div>
+  </section>
+
+  <section id="tab-notifs" class="tab hidden">
+    <h2>Notifications</h2>
+    <button onclick="markAllRead()">Mark all read</button>
+    <div id="notifOut"></div>
+  </section>
+
+  <section id="tab-audit" class="tab hidden">
+    <h2>Audit Log — who did what, when</h2>
+    <div id="auditOut"></div>
+  </section>
+
+  <section id="tab-fitness" class="tab hidden">
+    <h2>Fitness &amp; Injury</h2>
+    <p class="muted">Updating here writes a FitnessRecord (history) and changes the player's status. Injured players leave Best 11 / Playing 11 immediately.</p>
+    <div id="fitnessList"></div>
+  </section>
+
+  <section id="tab-staff" class="tab hidden">
+    <h2>Staff &amp; Academy — Academy Head only</h2>
+    <div class="card"><h3>Academy Settings</h3>
+      <div class="formgrid">
+        <input id="ac-name" placeholder="Academy name">
+        <input id="ac-city" placeholder="City">
+        <input id="ac-location" placeholder="Location / area">
+        <input id="ac-contact" placeholder="Contact email">
+      </div>
+      <button onclick="saveAcademy()">Save Academy Settings</button> <span id="acMsg"></span>
+    </div>
+    <div class="card"><h3>Coaches &amp; Managers</h3>
+      <div id="staffList"></div>
+      <h4>Add staff (coach / manager only — players join by invite)</h4>
+      <div class="formgrid">
+        <input id="st-name" placeholder="Full name *">
+        <input id="st-email" type="email" placeholder="Email *">
+        <input id="st-pass" type="password" placeholder="Password (min 6) *">
+        <select id="st-role"><option value="head_coach">Head Coach</option><option value="assistant_coach">Assistant Coach</option><option value="manager">Manager</option></select>
+      </div>
+      <button onclick="addStaff()">Add Staff Member</button> <span id="stMsg"></span>
+    </div>
+    <div class="card"><h3>Player / Parent Invite Codes</h3>
+      <p class="muted">Generate a code for one player, share it with the player or parent. Each code works once. Share the link: open the landing page with <b>?invite=CODE</b>.</p>
+      <div class="formgrid">
+        <input id="inv-player" type="number" placeholder="Player id *">
+        <select id="inv-role"><option value="player">Player</option><option value="parent">Parent</option></select>
+      </div>
+      <button onclick="createInvite()">Generate Invite Code</button> <span id="invGenMsg"></span>
+      <div id="inviteList"></div>
+    </div>
+  </section>
+</main>
+<script src="app.js"></script>
+</body>
+</html>
