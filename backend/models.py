@@ -7,7 +7,7 @@ Player photos are files in uploads/ — only the path is stored in SQL.
 from sqlalchemy import (Column, Date, DateTime, Float, ForeignKey, Integer,
                         String, Boolean, Text)
 from sqlalchemy.orm import relationship
-from datetime import datetime
+from datetime import datetime, timezone
 from .database import Base
 
 AGE_GROUPS = ["U14", "U16", "U19", "Seniors"]
@@ -23,7 +23,7 @@ class Academy(Base):
     city = Column(String, default="Bengaluru")
     age_groups = Column(String, default="U14,U16,U19")  # comma-separated
     contact = Column(String, default="")  # private, never in public API
-    created_at = Column(DateTime, default=datetime.utcnow)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
     players = relationship("Player", back_populates="academy")
     users = relationship("User", back_populates="academy")
 
@@ -66,9 +66,9 @@ class Player(Base):
     parent_phone = Column(String, default="")
     address = Column(String, default="")
     medical_notes = Column(String, default="")
-    created_at = Column(DateTime, default=datetime.utcnow)
-    stats = relationship("PlayerMatchStat", back_populates="player")
-    fitness = relationship("FitnessRecord", back_populates="player")
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+    stats = relationship("PlayerMatchStat", back_populates="player", cascade="all, delete-orphan")
+    fitness = relationship("FitnessRecord", back_populates="player", cascade="all, delete-orphan")
 
 
 class Match(Base):
@@ -89,7 +89,7 @@ class Match(Base):
     player_of_match_id = Column(Integer, ForeignKey("players.id"), nullable=True)
     status = Column(String, default="completed")  # scheduled / completed / cancelled
     created_by = Column(Integer, nullable=True)
-    created_at = Column(DateTime, default=datetime.utcnow)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
     stats = relationship("PlayerMatchStat", back_populates="match")
 
 
@@ -128,7 +128,7 @@ class FitnessRecord(Base):
     expected_return_date = Column(Date, nullable=True)
     note = Column(String, default="")
     updated_by = Column(Integer, nullable=True)
-    created_at = Column(DateTime, default=datetime.utcnow)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
 
 
 class MatchRequest(Base):
@@ -143,9 +143,10 @@ class MatchRequest(Base):
     message = Column(String, default="")
     status = Column(String, default="pending")  # pending/accepted/rejected/completed
     created_by = Column(Integer, nullable=True)
+    awaiting_academy_id = Column(Integer, nullable=True)  # whose turn to respond; None = to_academy_id (legacy rows)
     decided_by = Column(Integer, nullable=True)
     decided_at = Column(DateTime, nullable=True)
-    created_at = Column(DateTime, default=datetime.utcnow)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
 
 
 # ---- Complete-build models (Plan §17) ----
@@ -156,7 +157,7 @@ class CoachNote(Base):
     academy_id = Column(Integer, ForeignKey("academies.id"), nullable=False)
     author_id = Column(Integer, nullable=True)
     note = Column(Text, default="")
-    created_at = Column(DateTime, default=datetime.utcnow)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
 
 
 class WatchlistItem(Base):
@@ -165,7 +166,7 @@ class WatchlistItem(Base):
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
     academy_id = Column(Integer, ForeignKey("academies.id"), nullable=False)
     player_id = Column(Integer, ForeignKey("players.id"), nullable=False)
-    created_at = Column(DateTime, default=datetime.utcnow)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
 
 
 class AuditLog(Base):
@@ -178,7 +179,7 @@ class AuditLog(Base):
     entity_type = Column(String, default="")
     entity_id = Column(Integer, nullable=True)
     detail = Column(Text, default="")
-    created_at = Column(DateTime, default=datetime.utcnow)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
 
 
 class Attendance(Base):
@@ -191,7 +192,7 @@ class Attendance(Base):
     session_name = Column(String, default="")
     present = Column(Boolean, default=True)
     recorded_by = Column(Integer, nullable=True)
-    created_at = Column(DateTime, default=datetime.utcnow)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
 
 
 class FitnessTest(Base):
@@ -204,7 +205,7 @@ class FitnessTest(Base):
     score = Column(Float, nullable=False)
     unit = Column(String, default="")
     note = Column(String, default="")
-    created_at = Column(DateTime, default=datetime.utcnow)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
 
 
 class RehabRecord(Base):
@@ -218,7 +219,7 @@ class RehabRecord(Base):
     expected_return_date = Column(Date, nullable=True)
     note = Column(String, default="")
     updated_by = Column(Integer, nullable=True)
-    created_at = Column(DateTime, default=datetime.utcnow)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
 
 
 class Announcement(Base):
@@ -229,7 +230,7 @@ class Announcement(Base):
     author_name = Column(String, default="")
     title = Column(String, nullable=False)
     body = Column(Text, default="")
-    created_at = Column(DateTime, default=datetime.utcnow)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
 
 
 class TrialPlayer(Base):
@@ -246,7 +247,7 @@ class TrialPlayer(Base):
     status = Column(String, default="Applied")  # Applied / Selected / Rejected
     note = Column(String, default="")
     converted_player_id = Column(Integer, nullable=True)
-    created_at = Column(DateTime, default=datetime.utcnow)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
 
 
 class Notification(Base):
@@ -258,7 +259,21 @@ class Notification(Base):
     body = Column(Text, default="")
     kind = Column(String, default="info")
     is_read = Column(Boolean, default=False)
-    created_at = Column(DateTime, default=datetime.utcnow)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+
+
+class NotificationRead(Base):
+    """Per-user read state for notifications (#18).
+
+    is_read on Notification itself is academy-wide, so "mark all read"
+    by one user used to clear it for everyone. Reads are now tracked
+    here, one row per (user, notification).
+    """
+    __tablename__ = "notification_reads"
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    notification_id = Column(Integer, ForeignKey("notifications.id"), nullable=False)
+    read_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
 
 
 class CalendarEvent(Base):
@@ -272,7 +287,7 @@ class CalendarEvent(Base):
     age_group = Column(String, default="U16")
     related_match_id = Column(Integer, nullable=True)
     note = Column(String, default="")
-    created_at = Column(DateTime, default=datetime.utcnow)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
 
 
 class InviteCode(Base):
@@ -292,4 +307,4 @@ class InviteCode(Base):
     created_by = Column(Integer, nullable=True)
     used = Column(Boolean, default=False)
     used_by = Column(Integer, nullable=True)
-    created_at = Column(DateTime, default=datetime.utcnow)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))

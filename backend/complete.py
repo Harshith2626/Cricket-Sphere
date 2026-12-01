@@ -4,7 +4,7 @@ Kept as a separate router so the original main.py endpoints are
 untouched. Helpers log_audit / notify_academy are imported by main.py
 for match-creation and fitness-update audit entries.
 """
-import io, os, shutil
+import io, os, re, secrets, shutil
 from datetime import date, timedelta
 from pathlib import Path
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File
@@ -14,7 +14,9 @@ from sqlalchemy import or_
 
 from .database import get_db
 from . import models, schemas
-from .auth import get_current_user, require_roles, require_same_academy
+from .auth import (get_current_user, require_roles, require_same_academy,
+                   require_private_access, COACH_ROLES)
+from .storage import VIDEO_EXTS, MAX_VIDEO_BYTES, save_upload
 from .stats import compute_player_stats, player_public, player_full
 
 router = APIRouter()
@@ -45,7 +47,7 @@ def notify_academy(db: Session, academy_id: int, title: str, body: str = "",
 
 
 def _own_player(db, player_id, user):
-    p = db.query(models.Player).get(player_id)
+    p = db.get(models.Player, player_id)
     if not p:
         raise HTTPException(404, "Player not found")
     require_same_academy(user, p.academy_id)
@@ -78,7 +80,7 @@ def add_note(player_id: int, body: schemas.NoteIn, db: Session = Depends(get_db)
 
 @router.get("/api/players/{player_id}/notes")
 def list_notes(player_id: int, db: Session = Depends(get_db),
-               user: models.User = Depends(get_current_user)):
+               user: models.User = Depends(require_roles(*COACH_ROLES))):
     p = _own_player(db, player_id, user)  # own academy only — never public
     rows = db.query(models.CoachNote).filter(
         models.CoachNote.player_id == player_id).order_by(
@@ -90,7 +92,7 @@ def list_notes(player_id: int, db: Session = Depends(get_db),
 @router.delete("/api/notes/{note_id}")
 def delete_note(note_id: int, db: Session = Depends(get_db),
                 user: models.User = Depends(require_roles("academy_head", "head_coach"))):
-    n = db.query(models.CoachNote).get(note_id)
+    n = db.get(models.CoachNote, note_id)
     if not n:
         raise HTTPException(404, "Note not found")
     require_same_academy(user, n.academy_id)
@@ -101,10 +103,10 @@ def delete_note(note_id: int, db: Session = Depends(get_db),
 # ---------- 2. Player comparison ----------
 @router.get("/api/compare")
 def compare(player1: int, player2: int, db: Session = Depends(get_db),
-            user: models.User = Depends(get_current_user)):
+            user: models.User = Depends(require_roles(*COACH_ROLES))):
     ps = []
     for pid in (player1, player2):
-        p = db.query(models.Player).get(pid)
+        p = db.get(models.Player, pid)
         if not p:
             raise HTTPException(404, f"Player {pid} not found")
         ps.append(p)
@@ -121,7 +123,7 @@ def compare(player1: int, player2: int, db: Session = Depends(get_db),
 @router.post("/api/watchlist", status_code=201)
 def add_watchlist(body: schemas.WatchlistIn, db: Session = Depends(get_db),
                   user: models.User = Depends(get_current_user)):
-    p = db.query(models.Player).get(body.player_id)
+    p = db.get(models.Player, body.player_id)
     if not p:
         raise HTTPException(404, "Player not found")
     if p.academy_id == user.academy_id:
@@ -143,7 +145,7 @@ def list_watchlist(db: Session = Depends(get_db),
         models.WatchlistItem.user_id == user.id).all()
     out = []
     for w in rows:
-        p = db.query(models.Player).get(w.player_id)
+        p = db.get(models.Player, w.player_id)
         if p:
             out.append({"id": w.id, "player": player_public(db, p),
                         "added": str(w.created_at)})
@@ -163,33 +165,76 @@ def remove_watchlist(player_id: int, db: Session = Depends(get_db),
 
 
 # ---------- 4. PDF report for parents ----------
+_FONTS = Path(__file__).resolve().parent / "fonts"
+
+
+def _pdf_safe(s: str) -> str:
+    """Strip characters neither bundled font can render (emoji, other
+    scripts) so the PDF never crashes with FPDFUnicodeEncodingException.
+    DejaVu covers Latin/Greek/Cyrillic/punctuation (incl. em dash);
+    Noto Sans Kannada covers Kannada. Anything else becomes "?"."""
+    out = []
+    for ch in str(s or ""):
+        o = ord(ch)
+        if o < 0x20:
+            continue
+        if 0x0C80 <= o <= 0x0CFF or o <= 0x2FFF:
+            out.append(ch)
+        else:
+            out.append("?")
+    return "".join(out)
+
+
+def _pdf_font(pdf, style: str, size: int, text: str = ""):
+    """Pick the font for this cell: Kannada font when the text has any
+    Kannada characters (Noto Sans Kannada also carries basic Latin),
+    DejaVu otherwise."""
+    family = "Kannada" if any(0x0C80 <= ord(c) <= 0x0CFF for c in text) else "DejaVu"
+    pdf.set_font(family, style, size)
+
+
 @router.get("/api/players/{player_id}/report.pdf")
 def player_report_pdf(player_id: int, db: Session = Depends(get_db),
                       user: models.User = Depends(get_current_user)):
     from fpdf import FPDF
-    p = db.query(models.Player).get(player_id)
+    p = db.get(models.Player, player_id)
     if not p:
         raise HTTPException(404, "Player not found")
-    # Other-academy users get the public view only; own-academy gets full.
+    # Player/parent accounts may only get their OWN report (#3); other
+    # academies get the public view only, with no fitness history.
+    if user.role in ("player", "parent") and user.player_id != p.id:
+        raise HTTPException(403, "You can only download your own report")
     own = p.academy_id == user.academy_id
+    if own:
+        require_private_access(user, p)
     st = compute_player_stats(db, p.id)
-    academy = db.query(models.Academy).get(p.academy_id)
+    academy = db.get(models.Academy, p.academy_id)
     fit = db.query(models.FitnessRecord).filter(
         models.FitnessRecord.player_id == p.id).order_by(
         models.FitnessRecord.date.desc()).limit(5).all()
     pdf = FPDF()
     pdf.set_auto_page_break(auto=True, margin=15)
+    # Unicode fonts (#8): DejaVu for Latin (em dash etc.), Noto Sans
+    # Kannada for Kannada names. Limit: without uharfbuzz installed,
+    # fpdf2 does not do Indic text shaping, so Kannada conjuncts may
+    # render as separate glyphs rather than ligatures — readable, but
+    # not typographically perfect.
+    pdf.add_font("DejaVu", "", str(_FONTS / "DejaVuSans.ttf"))
+    pdf.add_font("DejaVu", "B", str(_FONTS / "DejaVuSans-Bold.ttf"))
+    if (_FONTS / "NotoSansKannada-Regular.ttf").exists():
+        pdf.add_font("Kannada", "", str(_FONTS / "NotoSansKannada-Regular.ttf"))
+
+    def cell(text, size=11, style="", h=7):
+        text = _pdf_safe(text)
+        _pdf_font(pdf, style, size, text)
+        pdf.cell(0, h, text, new_x="LMARGIN", new_y="NEXT")
+
     pdf.add_page()
-    pdf.set_font("Helvetica", "B", 18)
-    pdf.cell(0, 12, "Player Report", new_x="LMARGIN", new_y="NEXT")
-    pdf.set_font("Helvetica", "", 12)
-    pdf.cell(0, 8, f"{p.name}  |  {p.role}  |  {p.age_group}", new_x="LMARGIN", new_y="NEXT")
-    pdf.cell(0, 8, f"Academy: {academy.name if academy else ''}  |  {p.batting_style}  |  {p.bowling_style}",
-            new_x="LMARGIN", new_y="NEXT")
+    cell("Player Report", size=18, style="B", h=12)
+    cell(f"{p.name}  |  {p.role}  |  {p.age_group}", size=12)
+    cell(f"Academy: {academy.name if academy else ''}  |  {p.batting_style}  |  {p.bowling_style}", size=12, h=8)
     pdf.ln(4)
-    pdf.set_font("Helvetica", "B", 13)
-    pdf.cell(0, 10, "Career summary (from match entries only)", new_x="LMARGIN", new_y="NEXT")
-    pdf.set_font("Helvetica", "", 11)
+    cell("Career summary (from match entries only)", size=13, style="B", h=10)
     for line in [
         f"Matches: {st['matches']}   Innings: {st['innings']}   Runs: {st['runs']}   Highest: {st['highest']}",
         f"Batting average: {st['batting_avg']}   Strike rate: {st['strike_rate']}   50s: {st['fifties']}   100s: {st['hundreds']}",
@@ -197,24 +242,17 @@ def player_report_pdf(player_id: int, db: Session = Depends(get_db),
         f"Catches: {st['catches']}   Run-outs: {st['run_outs']}   Stumpings: {st['stumpings']}",
         f"Form (last 5): {st['form_runs_last5']} runs, {st['form_wickets_last5']} wickets",
     ]:
-        pdf.cell(0, 7, line, new_x="LMARGIN", new_y="NEXT")
+        cell(line)
     pdf.ln(4)
-    pdf.set_font("Helvetica", "B", 13)
-    pdf.cell(0, 10, "Match by match (latest first)", new_x="LMARGIN", new_y="NEXT")
-    pdf.set_font("Helvetica", "", 10)
+    cell("Match by match (latest first)", size=13, style="B", h=10)
     for h in st["history"][:10]:
-        pdf.cell(0, 6, f"{h['date']} vs {h['opponent']}: {h['runs']} runs, {h['wickets']} wickets, {h['result']}",
-                new_x="LMARGIN", new_y="NEXT")
+        cell(f"{h['date']} vs {h['opponent']}: {h['runs']} runs, {h['wickets']} wickets, {h['result']}", size=10, h=6)
     if own:
         pdf.ln(4)
-        pdf.set_font("Helvetica", "B", 13)
-        pdf.cell(0, 10, "Fitness history", new_x="LMARGIN", new_y="NEXT")
-        pdf.set_font("Helvetica", "", 10)
-        pdf.cell(0, 7, f"Current status: {p.status}" + (f" ({p.injury_type})" if p.injury_type else ""),
-                new_x="LMARGIN", new_y="NEXT")
+        cell("Fitness history", size=13, style="B", h=10)
+        cell(f"Current status: {p.status}" + (f" ({p.injury_type})" if p.injury_type else ""), size=10)
         for r in fit:
-            pdf.cell(0, 6, f"{r.date}: {r.status} - {r.reason} {r.note or ''}",
-                    new_x="LMARGIN", new_y="NEXT")
+            cell(f"{r.date}: {r.status} - {r.reason} {r.note or ''}", size=10, h=6)
     data = bytes(pdf.output())
     return Response(content=data, media_type="application/pdf",
                     headers={"Content-Disposition": f'attachment; filename="player_{p.id}_report.pdf"'})
@@ -223,7 +261,7 @@ def player_report_pdf(player_id: int, db: Session = Depends(get_db),
 # ---------- 5. Audit log ----------
 @router.get("/api/audit-log")
 def audit_log(limit: int = 50, db: Session = Depends(get_db),
-              user: models.User = Depends(get_current_user)):
+              user: models.User = Depends(require_roles(*COACH_ROLES))):
     rows = db.query(models.AuditLog).filter(
         models.AuditLog.academy_id == user.academy_id).order_by(
         models.AuditLog.created_at.desc()).limit(limit).all()
@@ -289,9 +327,10 @@ def add_fitness_test(player_id: int, body: schemas.FitnessTestIn,
 @router.get("/api/players/{player_id}/fitness-tests")
 def list_fitness_tests(player_id: int, db: Session = Depends(get_db),
                        user: models.User = Depends(get_current_user)):
-    p = db.query(models.Player).get(player_id)
+    p = db.get(models.Player, player_id)
     if not p:
         raise HTTPException(404, "Player not found")
+    require_private_access(user, p)
     rows = db.query(models.FitnessTest).filter(
         models.FitnessTest.player_id == player_id).order_by(
         models.FitnessTest.test_date).all()
@@ -332,9 +371,10 @@ def add_rehab(player_id: int, body: schemas.RehabIn, db: Session = Depends(get_d
 @router.get("/api/players/{player_id}/rehab")
 def list_rehab(player_id: int, db: Session = Depends(get_db),
                user: models.User = Depends(get_current_user)):
-    p = db.query(models.Player).get(player_id)
+    p = db.get(models.Player, player_id)
     if not p:
         raise HTTPException(404, "Player not found")
+    require_private_access(user, p)
     rows = db.query(models.RehabRecord).filter(
         models.RehabRecord.player_id == player_id).order_by(
         models.RehabRecord.start_date.desc()).all()
@@ -351,6 +391,8 @@ def leaderboards(month: str = "", age_group: str = "U16", db: Session = Depends(
     from .models import PlayerMatchStat, Match
     if not month:
         month = date.today().strftime("%Y-%m")
+    if not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", month):
+        raise HTTPException(400, "month must be YYYY-MM, e.g. 2026-11")
     y, m = int(month[:4]), int(month[5:7])
     start = date(y, m, 1)
     end = date(y + 1, 1, 1) if m == 12 else date(y, m + 1, 1)
@@ -360,7 +402,7 @@ def leaderboards(month: str = "", age_group: str = "U16", db: Session = Depends(
                     Match.date >= start, Match.date < end).all())
     agg = {}
     for s, mtch in rows:
-        p = db.query(models.Player).get(s.player_id)
+        p = db.get(models.Player, s.player_id)
         if not p or (age_group and age_group != "All" and p.age_group != age_group):
             continue
         a = agg.setdefault(p.id, {"id": p.id, "name": p.name, "runs": 0, "wickets": 0,
@@ -380,7 +422,7 @@ def mark_attendance(body: schemas.AttendanceIn, db: Session = Depends(get_db),
                     user: models.User = Depends(require_roles("academy_head", "head_coach", "assistant_coach", "manager"))):
     made = []
     for item in body.records:
-        p = db.query(models.Player).get(item.player_id)
+        p = db.get(models.Player, item.player_id)
         if not p or p.academy_id != user.academy_id:
             continue
         ex = db.query(models.Attendance).filter(
@@ -404,7 +446,7 @@ def mark_attendance(body: schemas.AttendanceIn, db: Session = Depends(get_db),
 @router.get("/api/attendance")
 def list_attendance(attendance_date: str = "", session_type: str = "",
                     db: Session = Depends(get_db),
-                    user: models.User = Depends(get_current_user)):
+                    user: models.User = Depends(require_roles(*COACH_ROLES))):
     q = db.query(models.Attendance).filter(models.Attendance.academy_id == user.academy_id)
     if attendance_date:
         q = q.filter(models.Attendance.date == attendance_date)
@@ -412,7 +454,7 @@ def list_attendance(attendance_date: str = "", session_type: str = "",
         q = q.filter(models.Attendance.session_type == session_type)
     out = []
     for r in q.order_by(models.Attendance.date.desc()).all():
-        p = db.query(models.Player).get(r.player_id)
+        p = db.get(models.Player, r.player_id)
         out.append({"id": r.id, "player_id": r.player_id,
                     "player_name": p.name if p else "?", "date": str(r.date),
                     "session_type": r.session_type, "session_name": r.session_name,
@@ -422,11 +464,11 @@ def list_attendance(attendance_date: str = "", session_type: str = "",
 
 @router.get("/api/attendance/missed")
 def missed_attendance(db: Session = Depends(get_db),
-                      user: models.User = Depends(get_current_user)):
+                      user: models.User = Depends(require_roles(*COACH_ROLES))):
     missed = _missed_practices(db, user.academy_id)
     out = []
     for pid, count in missed.items():
-        p = db.query(models.Player).get(pid)
+        p = db.get(models.Player, pid)
         if p:
             out.append({"player_id": pid, "name": p.name, "age_group": p.age_group,
                         "missed_practices": count, "flagged": count >= 3})
@@ -439,16 +481,21 @@ def upload_video(player_id: int, file: UploadFile = File(...),
                  db: Session = Depends(get_db),
                  user: models.User = Depends(require_roles("academy_head", "head_coach", "assistant_coach"))):
     p = _own_player(db, player_id, user)
-    ext = (file.filename or "").rsplit(".", 1)[-1].lower()
-    if ext not in ("mp4", "webm", "mov"):
-        raise HTTPException(400, "Video must be mp4, webm or mov")
-    data = file.file.read()
-    if len(data) > 20 * 1024 * 1024:
-        raise HTTPException(400, "Video must be under 20MB")
-    UPLOADS.mkdir(exist_ok=True)
-    dest = UPLOADS / f"player_{player_id}_clip.{ext}"
-    dest.write_bytes(data)
-    p.video_path = f"uploads/{dest.name}"
+    ext = Path(file.filename or "").suffix.lower()
+    if ext not in VIDEO_EXTS:
+        raise HTTPException(400, f"Video must be one of {sorted(VIDEO_EXTS)}")
+    # Read in 1MB chunks and stop as soon as the 20MB limit is passed,
+    # instead of buffering the whole file into memory first.
+    data = bytearray()
+    while True:
+        chunk = file.file.read(1024 * 1024)
+        if not chunk:
+            break
+        data.extend(chunk)
+        if len(data) > MAX_VIDEO_BYTES:
+            raise HTTPException(400, "Video must be under 20MB")
+    name = f"player_{player_id}_clip_{secrets.token_hex(6)}{ext}"
+    p.video_path = save_upload(bytes(data), name, resource_type="video")
     db.commit()
     return {"video_path": p.video_path, "size_bytes": len(data)}
 
@@ -462,8 +509,10 @@ def list_notifications(db: Session = Depends(get_db),
         or_(models.Notification.user_id == None,  # noqa: E711
             models.Notification.user_id == user.id)).order_by(
         models.Notification.created_at.desc()).limit(30).all()
+    read_ids = {x.notification_id for x in db.query(models.NotificationRead).filter(
+        models.NotificationRead.user_id == user.id).all()}
     out = [{"id": r.id, "title": r.title, "body": r.body, "kind": r.kind,
-            "is_read": r.is_read, "created_at": str(r.created_at)} for r in rows]
+            "is_read": r.id in read_ids, "created_at": str(r.created_at)} for r in rows]
     # Dynamic alert: a match tomorrow (computed, not stored — avoids duplicates).
     tomorrow = date.today() + timedelta(days=1)
     for m in db.query(models.Match).filter(
@@ -479,18 +528,31 @@ def list_notifications(db: Session = Depends(get_db),
 @router.post("/api/notifications/{notif_id}/read")
 def read_notification(notif_id: int, db: Session = Depends(get_db),
                       user: models.User = Depends(get_current_user)):
-    n = db.query(models.Notification).get(notif_id)
+    n = db.get(models.Notification, notif_id)
     if not n or n.academy_id != user.academy_id:
         raise HTTPException(404, "Notification not found")
-    n.is_read = True; db.commit()
+    if not db.query(models.NotificationRead).filter(
+            models.NotificationRead.user_id == user.id,
+            models.NotificationRead.notification_id == n.id).first():
+        db.add(models.NotificationRead(user_id=user.id, notification_id=n.id))
+        db.commit()
     return {"ok": True}
 
 
 @router.post("/api/notifications/read-all")
 def read_all_notifications(db: Session = Depends(get_db),
                            user: models.User = Depends(get_current_user)):
-    db.query(models.Notification).filter(
-        models.Notification.academy_id == user.academy_id).update({"is_read": True})
+    # Per-user only (#18): mark the notifications visible to THIS user
+    # as read for this user — never the whole academy's rows.
+    rows = db.query(models.Notification).filter(
+        models.Notification.academy_id == user.academy_id,
+        or_(models.Notification.user_id == None,  # noqa: E711
+            models.Notification.user_id == user.id)).all()
+    have = {x.notification_id for x in db.query(models.NotificationRead).filter(
+        models.NotificationRead.user_id == user.id).all()}
+    for r in rows:
+        if r.id not in have:
+            db.add(models.NotificationRead(user_id=user.id, notification_id=r.id))
     db.commit()
     return {"ok": True}
 
@@ -506,7 +568,7 @@ def create_trial(body: schemas.TrialIn, db: Session = Depends(get_db),
 
 @router.get("/api/trials")
 def list_trials(status: str = "", db: Session = Depends(get_db),
-                user: models.User = Depends(get_current_user)):
+                user: models.User = Depends(require_roles(*COACH_ROLES))):
     q = db.query(models.TrialPlayer).filter(models.TrialPlayer.academy_id == user.academy_id)
     if status:
         q = q.filter(models.TrialPlayer.status == status)
@@ -520,7 +582,7 @@ def list_trials(status: str = "", db: Session = Depends(get_db),
 @router.post("/api/trials/{trial_id}/decision")
 def decide_trial(trial_id: int, body: schemas.TrialDecision, db: Session = Depends(get_db),
                  user: models.User = Depends(require_roles("academy_head", "head_coach"))):
-    t = db.query(models.TrialPlayer).get(trial_id)
+    t = db.get(models.TrialPlayer, trial_id)
     if not t or t.academy_id != user.academy_id:
         raise HTTPException(404, "Trial not found")
     if body.status not in ("Applied", "Selected", "Rejected"):
@@ -532,7 +594,7 @@ def decide_trial(trial_id: int, body: schemas.TrialDecision, db: Session = Depen
 @router.post("/api/trials/{trial_id}/convert", status_code=201)
 def convert_trial(trial_id: int, db: Session = Depends(get_db),
                   user: models.User = Depends(require_roles("academy_head", "head_coach"))):
-    t = db.query(models.TrialPlayer).get(trial_id)
+    t = db.get(models.TrialPlayer, trial_id)
     if not t or t.academy_id != user.academy_id:
         raise HTTPException(404, "Trial not found")
     if t.status != "Selected":
@@ -573,7 +635,7 @@ def list_announcements(db: Session = Depends(get_db),
 @router.delete("/api/announcements/{ann_id}")
 def delete_announcement(ann_id: int, db: Session = Depends(get_db),
                         user: models.User = Depends(require_roles("academy_head", "head_coach"))):
-    a = db.query(models.Announcement).get(ann_id)
+    a = db.get(models.Announcement, ann_id)
     if not a or a.academy_id != user.academy_id:
         raise HTTPException(404, "Announcement not found")
     db.delete(a); db.commit()
@@ -583,7 +645,7 @@ def delete_announcement(ann_id: int, db: Session = Depends(get_db),
 # ---------- Best 11 attendance flags (helper endpoint) ----------
 @router.get("/api/best11-flags")
 def best11_flags(age_group: str = "U16", db: Session = Depends(get_db),
-                 user: models.User = Depends(get_current_user)):
+                 user: models.User = Depends(require_roles(*COACH_ROLES))):
     missed = _missed_practices(db, user.academy_id)
     out = []
     for p in db.query(models.Player).filter(

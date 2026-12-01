@@ -1,5 +1,5 @@
 @echo off
-REM Cricket Academy - Windows one-click run
+REM Cricket Sphere - Windows one-click run
 REM Double-click this file. It uses "python" (not "python3") on Windows.
 cd /d "%~dp0"
 if not exist .venv (
@@ -7,6 +7,10 @@ if not exist .venv (
   python -m venv .venv
 )
 call .venv\Scripts\activate.bat
+if not exist .env (
+  echo Creating .env from .env.example — edit SECRET_KEY inside it for local use.
+  copy .env.example .env >nul
+)
 echo Installing libraries...
 pip install -r requirements.txt
 echo Seeding demo data...

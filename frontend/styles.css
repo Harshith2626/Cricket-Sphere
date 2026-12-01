@@ -36,6 +36,20 @@ label{font-size:13px;color:var(--muted)}
 .stat{background:var(--card2);border:1px solid var(--line);border-radius:12px;padding:14px}
 .stat b{font-size:26px;display:block;color:var(--amber);font-family:"Arial Black",system-ui,sans-serif}
 .badge{background:var(--orange);color:#fff;border-radius:20px;padding:4px 10px;font-size:13px;font-weight:700}
+.badge:empty{display:none} /* #22: the empty orange badge always showed */
+/* Tables scroll inside their card instead of widening the page (#22). */
+.tablewrap{overflow-x:auto;max-width:100%}
+@media(max-width:640px){
+  .grid2,.grid3{grid-template-columns:1fr}.hero h1{font-size:30px}
+  /* #22: 18 tabs no longer fill the first screen — they scroll sideways. */
+  .tabs{flex-wrap:nowrap;overflow-x:auto;padding-bottom:6px}
+  .tabs button{flex:0 0 auto;white-space:nowrap}
+  /* Fixed inline widths are dropped on small screens; inputs go full width. */
+  .filters input,.filters select{width:100%}
+  input,select{max-width:100%}
+  header{flex-wrap:wrap;gap:8px}
+  .card{margin:10px 8px}
+}
 .alert{background:#3a2205;border:1px solid var(--amber);border-radius:8px;padding:10px;margin:10px 14px;color:#ffe1a1}
 .warn{background:#4a1420;border:1px solid var(--red);border-radius:8px;padding:10px;margin:10px 0;color:#ffc9c9}
 .formgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:6px}

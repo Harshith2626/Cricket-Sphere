@@ -1,4 +1,8 @@
-"""FastAPI app — Cricket Academy MVP.
+"""FastAPI app — Cricket Sphere.
+
+Serves the plain HTML/JS frontend (frontend/) at / and the REST API
+under /api. Run:  uvicorn backend.main:app --reload --port 8000
+(from code/; see README.md / run.sh)
 
 Serves the plain HTML/JS frontend (frontend/) at / and the REST API
 under /api. Run:  uvicorn backend.main:app --reload --port 8000
@@ -10,10 +14,11 @@ Enforcement (Plan §15):
 - public endpoints strip phone/address/medical/fitness notes
 - no endpoint edits career totals (they are derived in stats.py)
 """
-import os, shutil
-from datetime import date
+import os, secrets
+from datetime import date, datetime, timezone
 from pathlib import Path
-from fastapi import FastAPI, Depends, HTTPException, UploadFile, File
+from fastapi import FastAPI, Depends, HTTPException, UploadFile, File, Request
+from fastapi.responses import FileResponse
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy.orm import Session
@@ -22,13 +27,22 @@ from sqlalchemy import or_
 from .database import Base, engine, get_db
 from . import models, schemas
 from .auth import (hash_password, verify_password, create_access_token,
-                   get_current_user, require_roles, require_same_academy)
+                   get_current_user, require_roles, require_same_academy,
+                   require_private_access, COACH_ROLES,
+                   check_auth_rate_limit, record_auth_failure,
+                   clear_auth_failures)
+from .storage import (PHOTO_EXTS, MAX_PHOTO_BYTES, save_upload)
 from .stats import compute_player_stats, compute_best11, player_public, player_full
 from .complete import router as complete_router, log_audit, notify_academy
 from .roles import router as roles_router
 
 Base.metadata.create_all(bind=engine)
-app = FastAPI(title="Cricket Academy", version="1.0.0")
+# /docs is disabled in production (#27 optional); local dev keeps it.
+_IS_PROD = bool(os.environ.get("RENDER")) or bool(
+    os.environ.get("DATABASE_URL") and not os.environ.get("DATABASE_URL", "").startswith("sqlite"))
+app = FastAPI(title="Cricket Sphere", version="1.0.0",
+              docs_url=None if _IS_PROD else "/docs",
+              redoc_url=None if _IS_PROD else "/redoc")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"],
                    allow_headers=["*"])
 app.include_router(complete_router)
@@ -38,10 +52,15 @@ UPLOADS.mkdir(exist_ok=True)
 
 # ---------- Auth ----------
 @app.post("/api/auth/login", response_model=schemas.TokenOut)
-def login(body: schemas.LoginIn, db: Session = Depends(get_db)):
-    u = db.query(models.User).filter(models.User.email == body.email).first()
+def login(body: schemas.LoginIn, request: Request, db: Session = Depends(get_db)):
+    email = body.email.strip().lower()
+    ip = request.client.host if request.client else "unknown"
+    check_auth_rate_limit(ip, email)
+    u = db.query(models.User).filter(models.User.email == email).first()
     if not u or not verify_password(body.password, u.hashed_password):
+        record_auth_failure(ip, email)
         raise HTTPException(401, "Invalid email or password")
+    clear_auth_failures(ip, email)
     return {"access_token": create_access_token(u.id), "name": u.name,
             "role": u.role, "academy_id": u.academy_id,
             "player_id": u.player_id}
@@ -50,7 +69,7 @@ def login(body: schemas.LoginIn, db: Session = Depends(get_db)):
 @app.get("/api/auth/me")
 def me(user: models.User = Depends(get_current_user),
        db: Session = Depends(get_db)):
-    acad = db.query(models.Academy).get(user.academy_id) if user.academy_id else None
+    acad = db.get(models.Academy, user.academy_id) if user.academy_id else None
     return {"id": user.id, "name": user.name, "email": user.email,
             "role": user.role, "academy_id": user.academy_id,
             "player_id": user.player_id,
@@ -140,7 +159,7 @@ def list_players(q: str = "", age_group: str = "", role: str = "",
     if user.role in ("player", "parent"):
         if not user.player_id:
             return []
-        p = db.query(models.Player).get(user.player_id)
+        p = db.get(models.Player, user.player_id)
         return [player_full(db, p)] if p else []
     query = db.query(models.Player).filter(models.Player.academy_id == user.academy_id)
     if q:
@@ -166,7 +185,7 @@ def create_player(body: schemas.PlayerIn, db: Session = Depends(get_db),
 @app.get("/api/players/{player_id}")
 def get_player(player_id: int, db: Session = Depends(get_db),
                user: models.User = Depends(get_current_user)):
-    p = db.query(models.Player).get(player_id)
+    p = db.get(models.Player, player_id)
     if not p:
         raise HTTPException(404, "Player not found")
     if user.role in ("player", "parent") and user.player_id != player_id:
@@ -181,7 +200,7 @@ def update_player(player_id: int, body: schemas.PlayerUpdate,
                   db: Session = Depends(get_db),
                   user: models.User = Depends(require_roles(
                       "academy_head", "head_coach", "assistant_coach"))):
-    p = db.query(models.Player).get(player_id)
+    p = db.get(models.Player, player_id)
     if not p:
         raise HTTPException(404, "Player not found")
     require_same_academy(user, p.academy_id)
@@ -195,10 +214,26 @@ def update_player(player_id: int, body: schemas.PlayerUpdate,
 def delete_player(player_id: int, db: Session = Depends(get_db),
                   user: models.User = Depends(require_roles(
                       "academy_head", "head_coach"))):
-    p = db.query(models.Player).get(player_id)
+    p = db.get(models.Player, player_id)
     if not p:
         raise HTTPException(404, "Player not found")
     require_same_academy(user, p.academy_id)
+    # Explicit cascade (#7): deleting a player with history used to 500
+    # with an IntegrityError (fitness_records.player_id NOT NULL). Stats
+    # and fitness go via the ORM cascade on Player; the rest are removed
+    # here first (coach notes, fitness tests, rehab, attendance,
+    # watchlist, invite codes, linked player/parent logins).
+    db.query(models.PlayerMatchStat).filter(models.PlayerMatchStat.player_id == player_id).delete()
+    db.query(models.FitnessRecord).filter(models.FitnessRecord.player_id == player_id).delete()
+    db.query(models.CoachNote).filter(models.CoachNote.player_id == player_id).delete()
+    db.query(models.FitnessTest).filter(models.FitnessTest.player_id == player_id).delete()
+    db.query(models.RehabRecord).filter(models.RehabRecord.player_id == player_id).delete()
+    db.query(models.Attendance).filter(models.Attendance.player_id == player_id).delete()
+    db.query(models.WatchlistItem).filter(models.WatchlistItem.player_id == player_id).delete()
+    db.query(models.InviteCode).filter(models.InviteCode.player_id == player_id).delete()
+    db.query(models.User).filter(models.User.player_id == player_id).delete()
+    db.query(models.Match).filter(models.Match.player_of_match_id == player_id).update(
+        {models.Match.player_of_match_id: None})
     db.delete(p); db.commit()
     return {"ok": True}
 
@@ -208,7 +243,7 @@ def update_fitness(player_id: int, body: schemas.FitnessIn,
                    db: Session = Depends(get_db),
                    user: models.User = Depends(require_roles(
                        "academy_head", "head_coach", "assistant_coach", "manager"))):
-    p = db.query(models.Player).get(player_id)
+    p = db.get(models.Player, player_id)
     if not p:
         raise HTTPException(404, "Player not found")
     require_same_academy(user, p.academy_id)
@@ -236,9 +271,10 @@ def update_fitness(player_id: int, body: schemas.FitnessIn,
 @app.get("/api/players/{player_id}/fitness")
 def fitness_history(player_id: int, db: Session = Depends(get_db),
                     user: models.User = Depends(get_current_user)):
-    p = db.query(models.Player).get(player_id)
+    p = db.get(models.Player, player_id)
     if not p:
         raise HTTPException(404, "Player not found")
+    require_private_access(user, p)
     rows = (db.query(models.FitnessRecord)
             .filter(models.FitnessRecord.player_id == player_id)
             .order_by(models.FitnessRecord.date.desc()).all())
@@ -253,14 +289,27 @@ def upload_photo(player_id: int, file: UploadFile = File(...),
                  db: Session = Depends(get_db),
                  user: models.User = Depends(require_roles(
                      "academy_head", "head_coach", "assistant_coach"))):
-    p = db.query(models.Player).get(player_id)
+    p = db.get(models.Player, player_id)
     if not p:
         raise HTTPException(404, "Player not found")
     require_same_academy(user, p.academy_id)
-    dest = UPLOADS / f"player_{player_id}_{file.filename}"
-    with dest.open("wb") as f:
-        shutil.copyfileobj(file.file, f)
-    p.photo_path = f"uploads/{dest.name}"
+    # Never trust the client filename (#15): extension from a fixed
+    # allowlist, server-generated name — "../x" and ".exe" are rejected.
+    ext = Path(file.filename or "").suffix.lower()
+    if ext not in PHOTO_EXTS:
+        raise HTTPException(400, f"Photo must be one of {sorted(PHOTO_EXTS)}")
+    # Read in chunks and enforce the size limit before holding the whole
+    # file — a huge upload is rejected early, not after buffering it all.
+    data = bytearray()
+    while True:
+        chunk = file.file.read(1024 * 1024)
+        if not chunk:
+            break
+        data.extend(chunk)
+        if len(data) > MAX_PHOTO_BYTES:
+            raise HTTPException(400, "Photo must be under 5MB")
+    name = f"player_{player_id}_{secrets.token_hex(6)}{ext}"
+    p.photo_path = save_upload(bytes(data), name, resource_type="image")
     db.commit()
     return {"photo_path": p.photo_path}
 
@@ -293,7 +342,7 @@ def list_matches(age_group: str = "", db: Session = Depends(get_db),
 @app.get("/api/matches/{match_id}")
 def get_match(match_id: int, db: Session = Depends(get_db),
               user: models.User = Depends(get_current_user)):
-    m = db.query(models.Match).get(match_id)
+    m = db.get(models.Match, match_id)
     if not m or m.academy_id != user.academy_id:
         raise HTTPException(404, "Match not found")
     if user.role in ("player", "parent") and user.player_id:
@@ -310,8 +359,8 @@ def get_match(match_id: int, db: Session = Depends(get_db),
             "own_score": m.own_score, "opponent_score": m.opponent_score,
             "status": m.status,
             "player_stats": [{"player_id": r.player_id,
-                              "player_name": (db.query(models.Player).get(r.player_id).name
-                                              if db.query(models.Player).get(r.player_id) else "?"),
+                              "player_name": (db.get(models.Player, r.player_id).name
+                                              if db.get(models.Player, r.player_id) else "?"),
                               "runs": r.runs, "balls": r.balls, "fours": r.fours,
                               "sixes": r.sixes, "is_out": r.is_out,
                               "overs": r.overs, "wickets": r.wickets,
@@ -327,6 +376,10 @@ def create_match(body: schemas.MatchIn, db: Session = Depends(get_db),
     # Server-side guard: Playing 11 must be Available, own academy, right age group.
     if body.player_stats:
         ids = [s.player_id for s in body.player_stats]
+        if len(ids) != len(set(ids)):
+            raise HTTPException(400, "The same player appears twice in the Playing 11")
+        if len(ids) > 11:
+            raise HTTPException(400, "A Playing 11 can have at most 11 players")
         players = db.query(models.Player).filter(models.Player.id.in_(ids)).all()
         by_id = {p.id: p for p in players}
         if len(players) != len(set(ids)):
@@ -339,6 +392,10 @@ def create_match(body: schemas.MatchIn, db: Session = Depends(get_db),
                 raise HTTPException(400, f"{p.name} is {p.status} — cannot be in Playing 11")
             if p.age_group != body.age_group:
                 raise HTTPException(400, f"{p.name} is {p.age_group}, not {body.age_group}")
+    if body.player_of_match_id is not None and body.player_of_match_id not in [s.player_id for s in body.player_stats]:
+        raise HTTPException(400, "player_of_match must be one of the Playing 11")
+    if body.opponent_academy_id is not None and not db.get(models.Academy, body.opponent_academy_id):
+        raise HTTPException(404, "Opponent academy not found")
     m = models.Match(academy_id=user.academy_id, created_by=user.id,
                      opponent_name=body.opponent_name,
                      opponent_academy_id=body.opponent_academy_id,
@@ -361,7 +418,7 @@ def create_match(body: schemas.MatchIn, db: Session = Depends(get_db),
 # ---------- Best 11 ----------
 @app.get("/api/best11")
 def best11(age_group: str = "U16", db: Session = Depends(get_db),
-           user: models.User = Depends(get_current_user)):
+           user: models.User = Depends(require_roles(*COACH_ROLES))):
     return compute_best11(db, user.academy_id, age_group)
 
 
@@ -385,6 +442,8 @@ def search_academies(q: str = "", db: Session = Depends(get_db),
 def public_players(q: str = "", age_group: str = "", role: str = "",
                    academy_id: int = 0, db: Session = Depends(get_db),
                    user: models.User = Depends(get_current_user)):
+    if user.role in ("player", "parent"):
+        raise HTTPException(403, "Players cannot browse the full squad of other academies")
     query = db.query(models.Player)
     if academy_id:
         query = query.filter(models.Player.academy_id == academy_id)
@@ -404,10 +463,11 @@ def send_request(body: schemas.MatchRequestIn, db: Session = Depends(get_db),
                      "academy_head", "head_coach"))):
     if body.to_academy_id == user.academy_id:
         raise HTTPException(400, "Cannot send a match request to your own academy")
-    if not db.query(models.Academy).get(body.to_academy_id):
+    if not db.get(models.Academy, body.to_academy_id):
         raise HTTPException(404, "Academy not found")
     r = models.MatchRequest(from_academy_id=user.academy_id,
                             to_academy_id=body.to_academy_id,
+                            awaiting_academy_id=body.to_academy_id,
                             proposed_date=body.proposed_date, format=body.format,
                             age_group=body.age_group, venue=body.venue,
                             message=body.message, created_by=user.id)
@@ -417,7 +477,7 @@ def send_request(body: schemas.MatchRequestIn, db: Session = Depends(get_db),
 
 @app.get("/api/match-requests")
 def list_requests(direction: str = "received", db: Session = Depends(get_db),
-                  user: models.User = Depends(get_current_user)):
+                  user: models.User = Depends(require_roles(*COACH_ROLES))):
     col = (models.MatchRequest.to_academy_id if direction == "received"
            else models.MatchRequest.from_academy_id)
     rows = db.query(models.MatchRequest).filter(col == user.academy_id).order_by(
@@ -425,9 +485,10 @@ def list_requests(direction: str = "received", db: Session = Depends(get_db),
     out = []
     for r in rows:
         other_id = r.from_academy_id if direction == "received" else r.to_academy_id
-        other = db.query(models.Academy).get(other_id)
+        other = db.get(models.Academy, other_id)
         out.append({"id": r.id, "from_academy_id": r.from_academy_id,
                     "to_academy_id": r.to_academy_id,
+                    "awaiting_academy_id": r.awaiting_academy_id or r.to_academy_id,
                     "other_academy": other.name if other else "?",
                     "proposed_date": str(r.proposed_date), "format": r.format,
                     "age_group": r.age_group, "venue": r.venue,
@@ -440,9 +501,12 @@ def respond_request(req_id: int, body: schemas.MatchRequestRespond,
                    db: Session = Depends(get_db),
                    user: models.User = Depends(require_roles(
                        "academy_head", "head_coach"))):
-    from datetime import datetime as _dt
-    r = db.query(models.MatchRequest).get(req_id)
-    if not r or r.to_academy_id != user.academy_id:
+    r = db.get(models.MatchRequest, req_id)
+    # Only the academy whose turn it is (awaiting_academy_id) can respond.
+    # Legacy rows have awaiting_academy_id NULL — they fall back to the
+    # receiver (to_academy_id), the old behaviour.
+    awaiting = r.awaiting_academy_id or r.to_academy_id if r else None
+    if not r or awaiting != user.academy_id:
         raise HTTPException(404, "Match request not found")
     if r.status != "pending":
         raise HTTPException(400, f"Request already {r.status}")
@@ -452,17 +516,20 @@ def respond_request(req_id: int, body: schemas.MatchRequestRespond,
         if not body.proposed_date:
             raise HTTPException(400, "proposed_date is required to propose")
         r.proposed_date = body.proposed_date
+        # Turn passes to the other side, so the proposer can be answered.
+        r.awaiting_academy_id = (r.from_academy_id if awaiting == r.to_academy_id
+                                 else r.to_academy_id)
         # stays pending, with the new date — the other side sees the update
     elif body.action == "accept":
         r.status = "accepted"
-        other = db.query(models.Academy).get(r.from_academy_id)
+        other = db.get(models.Academy, r.from_academy_id)
         # One scheduled Match for THIS academy; the other academy sees
         # the same fixture via its own scheduled match created by its coach
         # (or via this shared record — we create the mirror here too).
         for acad_id, opp_id, opp_name in (
                 (user.academy_id, r.from_academy_id, other.name if other else ""),
                 (r.from_academy_id, user.academy_id,
-                 db.query(models.Academy).get(user.academy_id).name)):
+                 db.get(models.Academy, user.academy_id).name)):
             db.add(models.Match(academy_id=acad_id, opponent_academy_id=opp_id,
                                 opponent_name=opp_name, type="Inter-Academy",
                                 format=r.format, overs=20, date=r.proposed_date,
@@ -470,19 +537,22 @@ def respond_request(req_id: int, body: schemas.MatchRequestRespond,
                                 status="scheduled", created_by=user.id))
     else:
         raise HTTPException(400, "action must be accept / reject / propose")
-    r.decided_by = user.id; r.decided_at = _dt.utcnow()
+    r.decided_by = user.id; r.decided_at = datetime.now(timezone.utc)
     db.commit()
     if body.action == "accept":
         notify_academy(db, r.from_academy_id,
                        "Match request accepted",
-                       f"Your request vs {db.query(models.Academy).get(user.academy_id).name} on {r.proposed_date} was accepted.",
+                       f"Your request vs {db.get(models.Academy, user.academy_id).name} on {r.proposed_date} was accepted.",
                        kind="match_request")
         log_audit(db, user, "match_request_accepted", "match_request", r.id,
                   f"Accepted request from academy {r.from_academy_id} for {r.proposed_date}")
     return {"id": r.id, "status": r.status, "proposed_date": str(r.proposed_date)}
 
 
-# ---------- Frontend (static, served last so /api wins) ----------
+# ---------- Uploads + Frontend (static, served last so /api wins) ----------
+# /uploads MUST be mounted before the frontend mount (#6): the frontend
+# mount at "/" otherwise swallows /uploads/... and every photo/video 404s.
 FRONTEND = Path(__file__).resolve().parent.parent / "frontend"
+app.mount("/uploads", StaticFiles(directory=str(UPLOADS)), name="uploads")
 if FRONTEND.exists():
     app.mount("/", StaticFiles(directory=str(FRONTEND), html=True), name="frontend")

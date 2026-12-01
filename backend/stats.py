@@ -150,12 +150,12 @@ def compute_best11(db: Session, academy_id: int, age_group: str) -> dict:
     if not keepers:
         warnings.append("No wicket-keeper available")
     picked += keepers
-    batters = take("Batter", 5)
+    batters = take("Batter", 4)
     if len(batters) < 4:
         warnings.append(f"Only {len(batters)} batters available")
     picked += batters
     # A keeper-batter not already picked can count as a batter
-    ars = take("All-rounder", 2)
+    ars = take("All-rounder", 1)
     if len(ars) < 1:
         warnings.append("No all-rounder available")
     picked += ars
@@ -170,6 +170,7 @@ def compute_best11(db: Session, academy_id: int, age_group: str) -> dict:
                   key=lambda x: x["score"], reverse=True)
     while len(picked) < 11 and rest:
         picked.append(rest.pop(0))
+    picked = picked[:11]
     if len(picked) < 11:
         warnings.append(f"Only {len(picked)} Available players in {age_group} — "
                         f"need {11 - len(picked)} more")

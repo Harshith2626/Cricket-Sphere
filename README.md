@@ -1,4 +1,4 @@
-# Cricket Academy Website — Complete Project (Main Module + All Add-ons)
+# Cricket Sphere — Complete Project (Main Module + All Add-ons)
 
 Plain HTML + CSS + JavaScript frontend, Python + FastAPI backend,
 SQL as main database (SQLite locally, Postgres later via `DATABASE_URL`),
@@ -6,7 +6,7 @@ local file storage for player photos (`uploads/`, path only in SQL).
 
 Locked plan: `../files/Cricket-Academy-Final-Plan.md`
 
-## Quick start — step by step (local only, no deployment)
+## Quick start — step by step (local)
 
 ### Step 1 — Go into the project folder
 ```bash
@@ -79,20 +79,25 @@ Press `Ctrl + C` in the terminal. To run the tests instead:
 python -m pytest tests/ -v
 ```
 
-## Modern Sports Dark restyle — 2026-11-28 (Option 1, near-black + bright green)
+## Design — Sunset Energy (Option 8, locked)
 
-Harshith first picked **Option 7 — Royal Elite**, then switched to **Option 8 — Sunset Energy**, and then to **Option 1 — Modern Sports Dark** (near-black + bright green, IPL / Cricbuzz style) from the 8 visual previews. The product name is just "Cricket Academy" — no style tagline anywhere on the site.
+Current design is **Option 8 — Sunset Energy**: warm black, orange
+`#ff6b1a` + amber `#ffa62b`, bold sportswear look. (Harshith first picked
+Option 7 — Royal Elite from the 8 visual previews, then switched to
+Sunset Energy; an Option 1 — Modern Sports Dark — rebuild was started
+and then stopped by him, so Sunset Energy stays the design.) The product
+name is just "Cricket Sphere" — no style tagline anywhere on the site.
 The whole frontend (landing, login, all dashboards, player/match pages)
-is now near-black + bright green, clean modern sports look, same shell for every
-role — permissions differ, the look does not. No CDN anywhere: graphs are
-local canvas bars, so they work offline and on second open.
+is the same shell for every role — permissions differ, the look does not.
+No CDN anywhere: graphs are local canvas bars, so they work offline and
+on second open.
 
 **Bug fixes in this rebuild**
 1. **Scorecard:** Scorecard button only for completed matches with stats.
    Scheduled matches (e.g. 5 Dec, 12 Dec) show "No scorecard yet — match
    not played yet". Home recent matches also have a Scorecard link.
-2. **Graphs:** Chart.js CDN removed. `drawBarChart()` in `frontend/app.js`
-   draws bright-green bars on a plain canvas, fully cleared/redrawn each
+2. **Graphs:** no Chart.js / no CDN. `drawBarChart()` in `frontend/app.js`
+   draws orange/amber bars on a plain canvas, fully cleared/redrawn each
    time a profile opens; "No matches yet" when history is empty.
 3. **PDF:** `downloadPDF()` fetches `/api/players/{id}/report.pdf` with the
    login token and downloads the blob — the old plain `<a href>` got 403
@@ -113,14 +118,14 @@ local canvas bars, so they work offline and on second open.
   (`POST /api/invites`, `/?invite=CODE` link). Signup with the code
   (`POST /api/auth/signup-invite`) creates a player/parent account tied
   to that academy + player. No open self-registration as coach/manager.
-- **Role dashboards:** same Modern Sports Dark shell, different tabs/permissions
+- **Role dashboards:** same Sunset Energy shell, different tabs/permissions
   enforced server-side too — player/parent see only their own profile,
   stats, matches and no Best 11; manager can enter matches/fitness/
   attendance but not delete players or send match requests.
 - Demo player login added: `player@demo.local / player123` (Anil Gowda,
   view-only own profile).
 
-New tests: `tests/test_rebuild.py` (7 tests) — total 26 passed.
+New tests: `tests/test_rebuild.py` (7 tests) — total 26 passed at that point.
 
 ## Demo logins
 
@@ -134,10 +139,10 @@ New tests: `tests/test_rebuild.py` (7 tests) — total 26 passed.
 ## What is implemented (MVP main module)
 
 - Home dashboard: squad strength by status/role/age group, top 5 batters/bowlers/fielders, recent matches, next match, Best 11 preview, alerts, pending requests
-- Players: search + filters, Add Player, profile with stat cards, batting/bowling graphs (Chart.js, plain-canvas fallback offline), match-by-match table, fitness history
+- Players: search + filters, Add Player, profile with stat cards, batting/bowling graphs (local canvas, no Chart.js), match-by-match table, fitness history
 - Fitness: update Available/Injured/Recovering/On Leave with reason + expected return; history recorded; injured players blocked from Playing 11 and Best 11 server-side
 - Matches: create match, pick Playing 11 from Available only, enter per-player stats; server recalculates all derived stats from `player_match_stats` only — there is no endpoint to edit career totals
-- Best 11: `GET /api/best11?age_group=U16` — Available only, form (last 5) weighted highest, role balance 1 keeper / 4-5 batters / 1-2 all-rounders / 4 bowlers, reason per player, warnings when a role is short
+- Best 11: `GET /api/best11?age_group=U16` — Available only, form (last 5) weighted highest, role balance 1 keeper / 4 batters / 1 all-rounder / 4 bowlers, then the best remaining player to exactly 11, reason per player, warnings when a role is short
 - Search: `GET /api/academies/search`, `GET /api/public/players` — public fields only (phone/address/medical notes stripped)
 - Match requests: send, list sent/received, accept/reject/propose date; accept creates a scheduled Match for both academies
 - Auth: JWT login, role checks, same-academy edit enforcement; other-academy players are view-only
@@ -146,9 +151,18 @@ New tests: `tests/test_rebuild.py` (7 tests) — total 26 passed.
 ## Configuration
 
 Copy `.env.example` to `.env` and edit. `DATABASE_URL` defaults to
-`sqlite:///./academy.db`. For Postgres later:
+`sqlite:///./academy.db`. For Postgres:
 `DATABASE_URL=postgresql://user:pass@host:5432/academy` — same models, no code change.
-`SECRET_KEY` must be changed before any non-local use.
+`SECRET_KEY` is REQUIRED in production (non-SQLite `DATABASE_URL`, or
+the `RENDER` env var set) — the app refuses to start without it. Locally
+(SQLite) any long random string in `.env` works.
+
+Uploads: photos/videos go to `uploads/` on local disk by default. On
+Render's free tier that disk is **ephemeral — wiped on every redeploy /
+spin-down**. To make uploads permanent, set `CLOUDINARY_CLOUD_NAME`,
+`CLOUDINARY_API_KEY` and `CLOUDINARY_API_SECRET` (see `.env.example`);
+uploads then go to Cloudinary and only the URL is stored in the DB.
+See `backend/storage.py`.
 
 ## What is implemented — complete build (main module + all add-ons)
 
@@ -158,7 +172,7 @@ Copy `.env.example` to `.env` and edit. `DATABASE_URL` defaults to
 
 **Phase 2 add-ons:** match calendar (`GET /api/calendar` — scheduled matches + practice/trial events + custom events), fitness tests (Yo-Yo / 30m Sprint / Catching, trend in profile), injury rehab tracker (Rest / Physio / Light Nets / Full Fitness, linked to player status), leaderboards / Player of the Month (`GET /api/leaderboards?month=2026-11`), attendance (Practice/Match, missed-3-practices flag in Best 11), video clip upload (`POST /api/players/{id}/video`, mp4/webm/mov, max 20MB, file only), in-app notifications (match accepted, injury, match tomorrow — computed, no WhatsApp/SMS), trials (Applied / Selected / Rejected, one-click convert to Player), announcements (posted by head/assistant, shown on Home flow via the Announcements tab).
 
-**Not built (Phase 3, out of scope):** fees/payments, tournament bracket/points table, full parent login portal, deployment/hosting.
+**Not built (Phase 3, out of scope):** fees/payments, tournament bracket/points table, full parent login portal.
 
 ## Tests
 
@@ -167,7 +181,7 @@ source .venv/bin/activate
 python -m pytest tests/ -v
 ```
 
-19 tests: 8 original (login, create player, fitness Injured excludes from Best 11, match updates derived stats, injured Playing 11 rejected, public search strips private fields, match-request accept, dashboard) + 11 new in `tests/test_complete.py` (private note, comparison, watchlist, audit log on match creation, attendance + missed-3 flag, fitness-test trend, rehab stage, trial convert, announcement, real PDF, leaderboards/calendar/notifications) + 7 in `tests/test_rebuild.py` (Create Academy signup, staff add/role-change/delete + manager/assistant blocked, invite-only player signup + single-use code, player scoping, academy-settings head-only, PDF requires token, scheduled-match scorecard data + graph history). Total: **26 passed, 0 failed** (2026-11-28, Modern Sports Dark restyle). Results: see `TEST_RESULTS.md`.
+19 tests: 8 original (login, create player, fitness Injured excludes from Best 11, match updates derived stats, injured Playing 11 rejected, public search strips private fields, match-request accept, dashboard) + 11 new in `tests/test_complete.py` (private note, comparison, watchlist, audit log on match creation, attendance + missed-3 flag, fitness-test trend, rehab stage, trial convert, announcement, real PDF, leaderboards/calendar/notifications) + 7 in `tests/test_rebuild.py` (Create Academy signup, staff add/role-change/delete + manager/assistant blocked, invite-only player signup + single-use code, player scoping, academy-settings head-only, PDF requires token, scheduled-match scorecard data + graph history). Total after the 2026-12-01 fix round: **53 passed, 0 failed** — the 26 above + 27 new in `tests/test_fixes.py`, one per issue in the 2026-12-01 test report (XSS Literals, private-data access, SECRET_KEY/DATABASE_URL guards, uploads served, delete cascade, Unicode PDF, Best 11 cap, duplicate Playing 11, delete-button data attributes, counter-proposal, stat validation, email handling, upload validation, leaderboard month, match age group, per-user notification reads, invite used_by, 401 logout, rate limiting, mobile layout, default dates, fitness pre-select, name selects, branding, deprecations). Results: see `TEST_RESULTS.md`.
 
 ## Project layout
 
@@ -182,7 +196,9 @@ code/
                         Announcement, TrialPlayer, Notification, CalendarEvent)
   backend/schemas.py    Pydantic schemas (no career-total edit schema, by design)
   backend/database.py   Engine/session, DATABASE_URL
-  backend/auth.py       PBKDF2 passwords + JWT, role helpers
+  backend/auth.py       PBKDF2 passwords + JWT, role helpers, failed-login rate limit
+  backend/storage.py    Upload storage: local fallback + optional Cloudinary
+  backend/fonts/        DejaVu Sans + Noto Sans Kannada (Unicode PDF fonts)
   backend/stats.py      Derived stats + Best 11 logic
   backend/seed.py       Demo data (2 academies, 22 players, 5 matches + add-on seeds)
   frontend/             index.html, styles.css, app.js (tabs: Home, Players,
@@ -192,11 +208,27 @@ code/
   uploads/              Player photos + video clips (gitignored, path only in SQL)
   tests/test_api.py     Original 8 API tests
   tests/test_complete.py  11 new API tests for the add-ons
+  tests/test_fixes.py   Fix-round tests, one per issue in the 2026-12-01 test report
   run.sh, requirements.txt, .env.example, README.md, TEST_RESULTS.md
 ```
 
+## Deployment — DONE (2026-11-29)
+
+Live: **https://cricket-sphere.onrender.com** — Render free web service
+(Python 3.12, `PYTHON_VERSION=3.12.0`) + Neon free Postgres (Singapore).
+The live DB has real data (academy "BangloreBoys" was created on the live
+site) — **never run `python -m backend.seed` against it**; seed drops all
+tables. A redeploy does not wipe Neon data; only Render's local disk
+(and therefore local `uploads/`) is ephemeral.
+
+Free-tier notes: the Render web service sleeps after 15 min idle and
+takes ~30–60 s to wake on the next visit (automatic). Render free
+Postgres expires after 30 days — that is why the live DB is Neon, which
+has no time limit. `SECRET_KEY` is set in Render → Environment; the
+current value is a weak keyboard-pattern string and should be replaced
+with a proper random secret (rotating it logs everyone out once).
+
 ## Not done yet (deferred, per Harshith)
 
-Deployment / hosting / Vercel / Docker deploy / domain — Harshith will say
-when to discuss it, after the complete build is tested. Phase 3 (fees/payments,
-tournament bracket, full parent login portal) is out of scope for this build.
+Phase 3 (fees/payments, tournament bracket, full parent login portal) is
+out of scope for this build.

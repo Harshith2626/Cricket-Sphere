@@ -3,12 +3,12 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Cricket Academy</title>
+<title>Cricket Sphere</title>
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
 <header>
-  <div class="brand">🏏 Cricket Academy</div>
+  <div class="brand">🏏 Cricket Sphere</div>
   <div id="userBox" class="hidden"><span id="userName"></span>
     <button class="ghost" onclick="logout()">Logout</button></div>
 </header>
@@ -16,7 +16,7 @@
 <!-- ============ LANDING PAGE (first screen) ============ -->
 <div id="landingView">
   <div class="hero">
-    <h1>Cricket Academy</h1>
+    <h1>Cricket Sphere</h1>
     <p>Players, performances, fitness and inter-academy matches — one home for your academy. Stats are calculated from match entries only, so the numbers are always honest.</p>
     <div class="rolegrid">
       <div class="rolecard"><b>👑 Academy Head</b><span>Creates the academy, manages coaches &amp; managers, full access.</span></div>
@@ -43,7 +43,7 @@
       <input id="ca-location" placeholder="Location / area e.g. Yelahanka New Town">
       <input id="ca-head" placeholder="Your full name (Academy Head) *">
       <input id="ca-email" type="email" placeholder="Your email *">
-      <input id="ca-pass" type="password" placeholder="Password (min 6 characters) *">
+      <input id="ca-pass" type="password" placeholder="Password (min 8 characters) *">
       <button onclick="createAcademy()">Create Academy Account</button>
       <p id="caMsg"></p>
     </section>
@@ -53,7 +53,7 @@
       <input id="inv-code" placeholder="Invite code e.g. A1B2C3D4">
       <input id="inv-name" placeholder="Your full name *">
       <input id="inv-email" type="email" placeholder="Your email *">
-      <input id="inv-pass" type="password" placeholder="Password (min 6 characters) *">
+      <input id="inv-pass" type="password" placeholder="Password (min 8 characters) *">
       <button onclick="signupInvite()">Sign Up With Invite Code</button>
       <p id="invMsg"></p>
     </section>
@@ -116,11 +116,11 @@
   <section id="tab-players" class="tab hidden">
     <h2>Players</h2>
     <div class="filters">
-      <input id="pq" placeholder="Search name…" oninput="loadPlayers()" style="width:220px">
-      <select id="prole" onchange="loadPlayers()" style="width:180px"><option value="">All roles</option>
+      <input id="pq" placeholder="Search name…" oninput="loadPlayers()">
+      <select id="prole" onchange="loadPlayers()"><option value="">All roles</option>
         <option>Batter</option><option>Bowler</option><option>All-rounder</option>
         <option>Wicket-keeper</option><option>Wicket-keeper Batter</option></select>
-      <select id="pstatus" onchange="loadPlayers()" style="width:160px"><option value="">All statuses</option>
+      <select id="pstatus" onchange="loadPlayers()"><option value="">All statuses</option>
         <option>Available</option><option>Injured</option><option>Recovering</option><option>On Leave</option></select>
     </div>
     <div id="playerList"></div>
@@ -150,11 +150,12 @@
         <input id="m-opp" placeholder="Opponent name *">
         <select id="m-type"><option>Practice</option><option selected>Inter-Academy</option><option>Tournament</option></select>
         <select id="m-format"><option selected>T20</option><option>30 overs</option><option>40 overs</option><option>50 overs</option></select>
-        <input id="m-date" type="date" value="2026-11-28">
+        <input id="m-date" type="date">
         <input id="m-venue" placeholder="Venue">
         <input id="m-own" placeholder="Own score e.g. 165/5">
         <input id="m-oppscore" placeholder="Opponent score e.g. 150/8">
         <select id="m-result"><option>Won</option><option>Lost</option><option>Draw</option><option>Tie</option><option>No result</option></select>
+        <select id="m-age" title="Age group for this match"><option>U14</option><option selected>U16</option><option>U19</option><option>Seniors</option></select>
       </div>
       <button onclick="loadXI()">Load Available Playing 11</button>
       <div id="xiList"></div>
@@ -175,7 +176,7 @@
   <section id="tab-search" class="tab hidden">
     <h2>Search Other Academies &amp; Players</h2>
     <p class="muted">View-only. Phone, address and medical details are never shown here.</p>
-    <input id="sq" placeholder="Search academy / player name…" oninput="searchAll()" style="width:300px">
+    <input id="sq" placeholder="Search academy / player name…" oninput="searchAll()">
     <div id="academyResults"></div>
     <div id="publicPlayers"></div>
   </section>
@@ -188,8 +189,8 @@
     </div>
     <div class="card" id="sendReqCard"><h3>Send a Match Request</h3>
       <div class="formgrid">
-        <input id="r-to" type="number" placeholder="To academy id (e.g. 2 = City Strikers)">
-        <input id="r-date" type="date" value="2026-12-12">
+        <select id="r-to" title="Choose the academy to play"></select>
+        <input id="r-date" type="date">
         <select id="r-format"><option>T20</option><option>30 overs</option><option>40 overs</option></select>
         <input id="r-venue" placeholder="Venue">
         <input id="r-msg" placeholder="Message (optional)">
@@ -221,7 +222,7 @@
       <div class="formgrid">
         <input id="cal-title" placeholder="Title *">
         <select id="cal-type"><option>Practice</option><option>Match</option><option>Trial</option><option>Other</option></select>
-        <input id="cal-date" type="date" value="2026-12-03">
+        <input id="cal-date" type="date">
         <input id="cal-venue" placeholder="Venue">
       </div>
       <button onclick="addEvent()">Add Event</button> <span id="calMsg"></span>
@@ -232,7 +233,7 @@
     <h2>Attendance</h2>
     <p class="muted">Mark present/absent for a practice or match. Players who missed 3+ practices are flagged in Best 11.</p>
     <div class="formgrid">
-      <input id="att-date" type="date" value="2026-11-28">
+      <input id="att-date" type="date">
       <select id="att-type"><option>Practice</option><option>Match</option></select>
       <input id="att-name" placeholder="Session name e.g. Friday nets">
     </div>
@@ -248,7 +249,7 @@
     <div class="card"><h3>Add Trial Player</h3>
       <div class="formgrid">
         <input id="tr-name" placeholder="Full name *">
-        <input id="tr-date" type="date" value="2026-12-06">
+        <input id="tr-date" type="date">
         <select id="tr-age"><option>U14</option><option selected>U16</option><option>U19</option></select>
         <select id="tr-role"><option>Batter</option><option>Bowler</option><option>All-rounder</option><option>Wicket-keeper</option></select>
         <input id="tr-note" placeholder="Note">
@@ -261,15 +262,15 @@
     <h2>Announcements</h2>
     <div id="announceOut"></div>
     <div class="card" id="addAnnounceCard"><h3>Post Announcement</h3>
-      <input id="an-title" placeholder="Title *" style="width:100%">
-      <input id="an-body" placeholder="Message" style="width:100%">
+      <input id="an-title" placeholder="Title *">
+      <input id="an-body" placeholder="Message">
       <button onclick="addAnnouncement()">Post</button> <span id="anMsg"></span>
     </div>
   </section>
 
   <section id="tab-leaders" class="tab hidden">
     <h2>Leaderboards — Player of the Month</h2>
-    <label>Month: <input id="lb-month" type="month" value="2026-11" onchange="loadLeaders()" style="width:180px"></label>
+    <label>Month: <input id="lb-month" type="month" onchange="loadLeaders()"></label>
     <div id="leadersOut"></div>
   </section>
 
@@ -307,7 +308,7 @@
       <div class="formgrid">
         <input id="st-name" placeholder="Full name *">
         <input id="st-email" type="email" placeholder="Email *">
-        <input id="st-pass" type="password" placeholder="Password (min 6) *">
+        <input id="st-pass" type="password" placeholder="Password (min 8) *">
         <select id="st-role"><option value="head_coach">Head Coach</option><option value="assistant_coach">Assistant Coach</option><option value="manager">Manager</option></select>
       </div>
       <button onclick="addStaff()">Add Staff Member</button> <span id="stMsg"></span>
@@ -315,7 +316,7 @@
     <div class="card"><h3>Player / Parent Invite Codes</h3>
       <p class="muted">Generate a code for one player, share it with the player or parent. Each code works once. Share the link: open the landing page with <b>?invite=CODE</b>.</p>
       <div class="formgrid">
-        <input id="inv-player" type="number" placeholder="Player id *">
+        <select id="inv-player" title="Choose the player"></select>
         <select id="inv-role"><option value="player">Player</option><option value="parent">Parent</option></select>
       </div>
       <button onclick="createInvite()">Generate Invite Code</button> <span id="invGenMsg"></span>

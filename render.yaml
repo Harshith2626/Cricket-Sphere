@@ -1,11 +1,13 @@
 services:
   - type: web
-    name: cricket-academy
+    name: cricket-sphere
     env: python
     plan: free
     buildCommand: pip install -r requirements.txt
     startCommand: uvicorn backend.main:app --host 0.0.0.0 --port $PORT
     envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.0
       - key: DATABASE_URL
         sync: false
       - key: SECRET_KEY

@@ -82,7 +82,7 @@ def test_staff_add_role_change_delete_and_permissions():
     r = client.post("/api/staff", headers=H, json={
         "name": "Bad", "email": "bad@test.local",
         "password": "bad12345", "role": "player"})
-    assert r.status_code == 400
+    assert r.status_code == 422  # Literal rejects non-staff roles (#1)
     r = client.delete(f"/api/staff/{mid}", headers=H)
     assert r.status_code == 200
     # Head cannot delete themself.
@@ -96,7 +96,7 @@ def test_invite_only_player_signup():
     # Invite for a coach role must be rejected.
     r = client.post("/api/invites", headers=H,
                     json={"player_id": anil["id"], "role": "head_coach"})
-    assert r.status_code == 400
+    assert r.status_code == 422  # Literal rejects non player/parent roles (#1)
     # Head creates a parent invite for Anil.
     r = client.post("/api/invites", headers=H,
                     json={"player_id": anil["id"], "role": "parent"})

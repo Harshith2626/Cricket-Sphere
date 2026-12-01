@@ -214,3 +214,24 @@ Server stopped afterwards; DB re-seeded to the clean demo state.
 - Scorecard: scheduled matches return `player_stats: []`; frontend shows "No scorecard yet" and no Scorecard button; completed matches return 11+ stats.
 - Graphs: no Chart.js/CDN reference left in frontend/; local canvas `drawBarChart()`; Anil Gowda history >= 5 matches in API.
 - PDF: `GET /api/players/{id}/report.pdf` without token → 401; with token → 200, `%PDF`, >500 bytes; frontend downloads via fetch + blob.
+
+## Fix round — 2026-12-01 (27 issues from the test report)
+
+All 27 issues verified against the code and fixed in this build.
+New tests: `tests/test_fixes.py` (27 tests, one per issue).
+
+```bash
+.venv/bin/python -m pytest tests/ -q
+53 passed, 2 warnings in 36.25s
+```
+
+The 2 remaining warnings are pre-existing test-framework noise (a
+Starlette TestClient deprecation and a pytest return-value warning in
+test_api.py) — the 440 `Query.get()` / `datetime.utcnow()` deprecation
+warnings from the report are gone (0 in source).
+
+Live smoke test (uvicorn + curl, local SQLite demo DB): landing 200
+("Cricket Sphere", no demo logins on the front page, Sunset Energy
+#ff6b1a / #ffa62b), login 200, Best 11 returns exactly 11 players,
+bad leaderboard month 400, PDF 200 (30,324 bytes, real %PDF), /docs
+200 locally (disabled in production). Server stopped after the test.
